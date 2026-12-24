@@ -32,7 +32,7 @@ class Setup
     private const PACKAGE_THINK_TEMPLATE         = 'topthink/think-template';
     private const PACKAGE_EASYWECHAT            = 'w7corp/easywechat';
 
-    private const SETUP_TITLE = 'Webman Setup';
+    private const SETUP_TITLE = 'Webniu Setup';
 
     // --- Timezone regions ---
 
@@ -1369,7 +1369,7 @@ class Setup
             ['tag' => '2', 'label' => 'webman/think-orm'],
             ['tag' => '3', 'label' => 'webman/database && webman/think-orm'],
         ];
-        $dbChoice = self::selectMenu($io, $msg('db_question'), $dbItems, 0);
+        $dbChoice = self::selectMenu($io, $msg('db_question'), $dbItems, 1);
         if ($dbChoice === 1) {
             $addPackage(self::PACKAGE_DATABASE);
         } elseif ($dbChoice === 2) {
@@ -1387,7 +1387,7 @@ class Setup
         }
 
         // Redis (default: no)
-        if (self::confirmMenu($io, $msg('redis_question'), false)) {
+        if (self::confirmMenu($io, $msg('redis_question'), true)) {
             $addPackage(self::PACKAGE_REDIS);
             $addPackage(self::PACKAGE_ILLUMINATE_EVENTS);
         }
@@ -1398,7 +1398,7 @@ class Setup
         }
 
         // EasyWeChat (default: no)
-        if (self::confirmMenu($io, $msg('easywechat_question'), false)) {
+        if (self::confirmMenu($io, $msg('easywechat_question'), true)) {
             $addPackage(self::PACKAGE_EASYWECHAT);
         }
 

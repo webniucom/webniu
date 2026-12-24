@@ -5,6 +5,7 @@ namespace plugin\webniu\app\admin\controller;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
 use plugin\webniu\app\common\Util;
+use plugin\webniu\app\service\AppLicenseFileService;
 use app\process\Monitor;
 use support\exception\BusinessException;
 use support\Request;
@@ -20,6 +21,16 @@ use const PATH_SEPARATOR;
 
 class PluginController extends Crud
 {
+
+    /**
+     * 升级时保留的插件文件（相对插件根目录）
+     *
+     * 这些文件属于站点自定义配置，安装包升级时不覆盖。
+     * @var string[]
+     */
+    protected array $preserveOnUpdate = [
+        'app/support/rewrite.php',
+    ];
 
     /**
      * 不需要鉴权的方法
@@ -395,7 +406,51 @@ EOF;
             }
         }
 
+        // 借插件列表检查更新的时机，顺带刷新已安装应用的授权令牌文件（失败不阻断更新检查）
+        try {
+            AppLicenseFileService::sync(array_keys($submitted), true);
+        } catch (\Throwable $e) {
+            // 商城不可用时沿用本地已有授权文件
+        }
+
         return $this->json(200, '读取成功', $result);
+    }
+
+    /**
+     * 授权状态
+     *
+     * 读取本地授权令牌文件并展示各应用的到期状态。
+     *
+     * @return Response
+     */
+    public function licenseStatus(): Response
+    {
+        return $this->json(200, '读取成功', AppLicenseFileService::status());
+    }
+
+    /**
+     * 站点指纹
+     *
+     * 供前端校验授权文件归属，防止把其他站点的授权文件拷贝过来使用。
+     *
+     * @return Response
+     */
+    public function licenseFingerprint(): Response
+    {
+        return $this->json(200, '读取成功', ['fingerprint' => AppLicenseFileService::localFingerprint()]);
+    }
+
+    /**
+     * 同步授权
+     *
+     * 强制从应用商城拉取授权令牌并刷新本地文件。
+     *
+     * @return Response
+     */
+    public function licenseSync(): Response
+    {
+        $result = AppLicenseFileService::sync(null, true);
+        return $this->json(200, '同步完成', $result);
     }
 
     /**
@@ -461,16 +516,36 @@ EOF;
             }
         }
 
+        // 目标文件已存在时先备份自定义配置（首次安装没有文件，不备份）
+        $preserved_files = [];
+        foreach ($this->preserveOnUpdate as $relative) {
+            $path = base_path() . "/plugin/{$name}/{$relative}";
+            if (is_file($path)) {
+                $content = @file_get_contents($path);
+                if ($content !== false) {
+                    $preserved_files[$path] = $content;
+                }
+            }
+        }
+
         // 解压 + 安装钩子：整体放在 pause/resume 里，避免文件监控误触发
         Util::pauseFileMonitor();
         try {
             // waitapps 解压 zip（zip 扩展可用时先做完整性与结构校验）
             if ($installed == 'waitapps' && $zip_file) {
-                if (class_exists(ZipArchive::class, false)) {
-                    $this->extractZip($zip_file, $name);
-                } else {
-                    $this->unzipWithCmd($cmd);
+                try {
+                    if (class_exists(ZipArchive::class, false)) {
+                        $this->extractZip($zip_file, $name);
+                    } else {
+                        $this->unzipWithCmd($cmd);
+                    }
+                } catch (\Throwable $e) {
+                    // 解压中断也尽量还原被覆盖的自定义配置
+                    $this->restorePreservedFiles($preserved_files);
+                    throw $e;
                 }
+                // 安装包已解压，还原升级前保留的自定义配置
+                $this->restorePreservedFiles($preserved_files);
             }
 
             // 执行安装/更新钩子
@@ -505,6 +580,12 @@ EOF;
                 }
             }
             $this->updateOrInsert($post);
+            // 安装/升级成功后立即刷新该应用的授权令牌文件
+            try {
+                AppLicenseFileService::sync([$name], true);
+            } catch (\Throwable $e) {
+                // 授权同步失败不影响安装结果
+            }
         } finally {
             // 远程安装的包一律删除，不留存
             if ($zip_file && is_file($zip_file)) {
@@ -514,6 +595,23 @@ EOF;
         }
         Util::reloadWebman();
         return $this->json(200, '安装成功');
+    }
+
+    /**
+     * 还原升级前保留的文件
+     *
+     * @param array $files 绝对路径 => 文件内容
+     * @return void
+     */
+    protected function restorePreservedFiles(array $files): void
+    {
+        foreach ($files as $path => $content) {
+            $dir = dirname($path);
+            if (!is_dir($dir)) {
+                @mkdir($dir, 0755, true);
+            }
+            @file_put_contents($path, $content);
+        }
     }
 
     /**
@@ -572,6 +670,9 @@ EOF;
             $Plugin->delete();
         }
         clearstatcache();
+
+        // 清理旧版集中存放的授权文件；新版授权文件随应用目录一并移除
+        @unlink(AppLicenseFileService::legacyLicenseDir() . DIRECTORY_SEPARATOR . $name . '.json');
 
         Util::reloadWebman();
 

@@ -21,7 +21,7 @@ class UploadController extends Crud
      * 需要登录无需鉴权的方法
      * @var array
      */
-    protected $noNeedAuth = ['groupselect', 'insert', 'select'];
+    protected $noNeedAuth = ['groupselect', 'insert', 'select', 'wangeditor'];
 
     /**
      * @var Upload
@@ -280,6 +280,35 @@ class UploadController extends Crud
                 'size' => $data['size'],
             ]
         ]);
+    }
+
+    /**
+     * WangEditor 专用图片上传
+     *
+     * 返回 wangEditor 标准格式：{errno: 0, data: [{url}]}
+     * 支持本地 / FTP / 云存储统一走 Upload::save。
+     */
+    public function wangeditor(Request $request): Response
+    {
+        try {
+            $data = $this->base($request, '/upload/img/' . date('Ymd'));
+            $url = $data['url'] ?? '';
+            return json([
+                'errno' => 0,
+                'data'  => [
+                    [
+                        'url'  => $url,
+                        'alt'  => '',
+                        'href' => $url,
+                    ],
+                ],
+            ]);
+        } catch (Throwable $e) {
+            return json([
+                'errno' => 1,
+                'message' => $e->getMessage(),
+            ]);
+        }
     }
 
     /**
